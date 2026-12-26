@@ -1,0 +1,15 @@
+{
+  "name": "shortlink-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A privacy-first URL shortener with built-in analytics",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "start:backend": "npm --prefix backend start",
+    "migrate:backend": "npm --prefix backend run migrate",
+    "test:backend": "npm --prefix backend test",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start:frontend": "npm --prefix frontend start"
+  }
+}
