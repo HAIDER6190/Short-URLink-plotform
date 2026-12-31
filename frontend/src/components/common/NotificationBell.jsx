@@ -97,7 +97,7 @@ export function NotificationBell() {
     }
   }, []);
 
-  // Fetch on mount + poll every 60s + sync immediately when Notifications page marks read
+  // Fetch on mount + poll every 60s + refresh on tab focus/visibility + sync when read
   useEffect(() => {
     fetchUnreadCount();
     const interval = setInterval(fetchUnreadCount, 60_000);
@@ -105,11 +105,21 @@ export function NotificationBell() {
     const handleSync = () => {
       fetchUnreadCount();
     };
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        fetchUnreadCount();
+      }
+    };
+
     window.addEventListener("shortlink:notifications-updated", handleSync);
+    window.addEventListener("focus", handleSync);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener("shortlink:notifications-updated", handleSync);
+      window.removeEventListener("focus", handleSync);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [fetchUnreadCount]);
 

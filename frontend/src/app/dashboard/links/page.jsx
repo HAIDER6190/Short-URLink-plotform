@@ -139,9 +139,10 @@ export default function MyLinksPage() {
   const [moveError, setMoveError] = useState(null);
   const [pendingReturnMoveLink, setPendingReturnMoveLink] = useState(null);
 
-  // Deactivation confirmation modal state
+  // Deactivation confirmation & admin reason modal state
   const [deactivatingLink, setDeactivatingLink] = useState(null);
   const [deactivatingLoading, setDeactivatingLoading] = useState(false);
+  const [deactivatedReasonLink, setDeactivatedReasonLink] = useState(null);
 
   // Quick stats modal state
   const [statsModalCode, setStatsModalCode] = useState(null);
@@ -1088,10 +1089,22 @@ export default function MyLinksPage() {
 
                           {/* Status */}
                           <td className="py-3.5 px-3 whitespace-nowrap">
-                            <Badge variant={status.variant} size="sm" className="rounded-full px-2.5 py-1 normal-case tracking-normal font-semibold text-[11px]">
-                              <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
-                              <span>{status.label}</span>
-                            </Badge>
+                            <div className="inline-flex items-center gap-1.5">
+                              <Badge variant={status.variant} size="sm" className="rounded-full px-2.5 py-1 normal-case tracking-normal font-semibold text-[11px]">
+                                <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
+                                <span>{status.label}</span>
+                              </Badge>
+                              {link.deactivatedByAdmin && link.deactivationReason && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeactivatedReasonLink(link)}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-950/70 transition-colors"
+                                  title="View why an administrator deactivated this link"
+                                >
+                                  Admin reason
+                                </button>
+                              )}
+                            </div>
                           </td>
 
                           {/* Clicks */}
@@ -1119,6 +1132,9 @@ export default function MyLinksPage() {
                               }}
                               onDeactivate={(target) => setDeactivatingLink(target)}
                               onViewWarning={openWarningModal}
+                              onViewDeactivationReason={(target) =>
+                                setDeactivatedReasonLink(target)
+                              }
                             />
                           </td>
                         </tr>
@@ -1420,6 +1436,65 @@ export default function MyLinksPage() {
           </div>
         );
       })()}
+
+      {/* Admin Deactivation Reason Modal */}
+      {deactivatedReasonLink && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1A1D2E]/60 backdrop-blur-sm"
+          onClick={(e) =>
+            e.target === e.currentTarget && setDeactivatedReasonLink(null)
+          }
+        >
+          <div className="bg-white dark:bg-[#1A1D2E] rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#ADBBDA]/60 dark:border-[#2A2D3E]">
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/50 flex items-center justify-center shrink-0">
+                  <Ban className="w-5 h-5 text-rose-500 dark:text-rose-400" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#1A1D2E] dark:text-white">
+                    Deactivated by Administrator
+                  </h3>
+                  <p className="text-[11px] font-mono text-[#8697C4] dark:text-[#ADBBDA]">
+                    /{deactivatedReasonLink.shortCode}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeactivatedReasonLink(null)}
+                className="p-1 rounded-lg text-[#8697C4] dark:text-gray-400 hover:bg-[#EDE8F5] dark:hover:bg-[#2A2D3E]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800/50 space-y-2 mb-5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                Reason
+              </p>
+              <p className="text-xs text-[#1A1D2E] dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
+                {deactivatedReasonLink.deactivationReason}
+              </p>
+              {deactivatedReasonLink.deactivatedAt && (
+                <p className="text-[11px] text-[#8697C4] dark:text-gray-400 pt-1">
+                  Deactivated on {formatDateTime(deactivatedReasonLink.deactivatedAt)}
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => setDeactivatedReasonLink(null)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Deactivate Confirmation Modal */}
       {deactivatingLink && (

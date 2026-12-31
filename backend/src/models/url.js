@@ -46,28 +46,30 @@ const Url = {
     },
 
     // Find a URL by its unique short code (public/internal lookup).
-    async findByCode(shortCode) {
+    async findByCode(shortCode, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT *
             FROM urls
             WHERE short_code = $1
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [shortCode]);
+        const { rows } = await db.query(query, [shortCode]);
         return rows[0] || null;
     },
 
     // Find a URL by database ID.
-    async findById(id) {
+    async findById(id, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT *
             FROM urls
             WHERE id = $1
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 
@@ -131,11 +133,24 @@ const Url = {
     // Find a URL only if it belongs to the requesting user.
     async findByCodeForUser(shortCode, userId) {
         const query = `
-            SELECT u.*, f.name AS folder_name
+            SELECT
+                u.*,
+                f.name AS folder_name,
+                ma.reason AS deactivation_reason,
+                ma.created_at AS deactivated_at
             FROM urls u
             LEFT JOIN folders f
                 ON f.id = u.folder_id
                AND f.user_id = u.user_id
+            LEFT JOIN LATERAL (
+                SELECT m.reason, m.created_at
+                FROM moderation_actions m
+                WHERE u.is_active = FALSE
+                  AND m.target_url_id = u.id
+                  AND m.action_type = 'link_deactivation'
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1
+            ) ma ON TRUE
             WHERE u.short_code = $1
               AND u.user_id = $2
             LIMIT 1
@@ -267,15 +282,26 @@ const Url = {
             SELECT
                 u.*,
                 f.name AS folder_name,
-                COUNT(c.id)::int AS total_clicks
+                COUNT(c.id)::int AS total_clicks,
+                ma.reason AS deactivation_reason,
+                ma.created_at AS deactivated_at
             FROM urls AS u
             LEFT JOIN folders AS f
                 ON f.id = u.folder_id
                AND f.user_id = u.user_id
             LEFT JOIN url_clicks AS c
                 ON c.url_id = u.id
+            LEFT JOIN LATERAL (
+                SELECT m.reason, m.created_at
+                FROM moderation_actions m
+                WHERE u.is_active = FALSE
+                  AND m.target_url_id = u.id
+                  AND m.action_type = 'link_deactivation'
+                ORDER BY m.created_at DESC, m.id DESC
+                LIMIT 1
+            ) ma ON TRUE
             WHERE ${filterWhere}
-            GROUP BY u.id, f.name
+            GROUP BY u.id, f.name, ma.reason, ma.created_at
             ORDER BY ${orderByClause}
             ${limitClause}
         `;
@@ -352,7 +378,7 @@ const Url = {
     },
 
     // Deactivate any URL by database ID (admin action).
-    async deactivateById(id) {
+    async deactivateById(id, { db = pool } = {}) {
         const query = `
             UPDATE urls
             SET is_active = FALSE
@@ -360,7 +386,7 @@ const Url = {
             RETURNING *
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 };

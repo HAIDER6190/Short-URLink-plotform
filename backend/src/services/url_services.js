@@ -5,6 +5,13 @@ const folderService = require("./folderService");
 const validateUrl = require("../utils/validateUrl");
 const parseUserAgent = require("../utils/parseUserAgent");
 const { validateCustomAlias } = require("../utils/validateAlias");
+const {
+    getCachedUrl,
+    setCachedUrl,
+    invalidateCachedUrl,
+} = require("../utils/urlCache");
+const { withDistributedLock } = require("../utils/distributedLock");
+const { enqueueJob } = require("../queue/queueAdapter");
 
 const MAX_RETRIES = 5;
 const ALLOWED_STATUS_FILTERS = new Set([
@@ -76,29 +83,40 @@ async function createShortUrl({
         // any validation failure.
         const shortCode = validateCustomAlias(customAlias);
 
-        try {
-            const created = await Url.create({
-                userId,
-                shortCode,
-                originalUrl: validatedUrl,
-                expiresAt: validatedExpiration,
-                isCustomAlias: true,
-                folderId: resolvedFolderId,
-            });
-            return { ...created, folder_name: folder ? folder.name : null };
-        } catch (error) {
-            // 23505 = unique_violation — the alias is already taken.
-            if (
-                error.code === "23505" &&
-                error.constraint === "urls_short_code_key"
-            ) {
-                throw createError(
-                    "This alias is already taken. Please choose a different one.",
-                    409
-                );
+        return withDistributedLock(
+            `alias:${shortCode}`,
+            5000,
+            async () => {
+                try {
+                    const created = await Url.create({
+                        userId,
+                        shortCode,
+                        originalUrl: validatedUrl,
+                        expiresAt: validatedExpiration,
+                        isCustomAlias: true,
+                        folderId: resolvedFolderId,
+                    });
+                    return { ...created, folder_name: folder ? folder.name : null };
+                } catch (error) {
+                    // 23505 = unique_violation — the alias is already taken.
+                    if (
+                        error.code === "23505" &&
+                        error.constraint === "urls_short_code_key"
+                    ) {
+                        throw createError(
+                            "This alias is already taken. Please choose a different one.",
+                            409
+                        );
+                    }
+                    throw error;
+                }
+            },
+            {
+                conflictMessage:
+                    "This alias is already being claimed. Please choose a different one.",
+                conflictStatusCode: 409,
             }
-            throw error;
-        }
+        );
     }
 
     // ── Random alias path (existing behaviour, unchanged) ─────────────────
@@ -174,8 +192,22 @@ async function getUrlByCodeForUser(shortCode, userId) {
     return url;
 }
 
-// Resolve a public short URL before redirecting.
+// Resolve a public short URL before redirecting (cache-aside via Redis when available).
 async function resolveShortUrl(shortCode) {
+    const cached = await getCachedUrl(shortCode);
+    if (cached) {
+        if (!cached.is_active) {
+            throw createError("This short URL has been deactivated", 410);
+        }
+
+        if (cached.expires_at && new Date(cached.expires_at) <= new Date()) {
+            await invalidateCachedUrl(shortCode);
+            throw createError("This short URL has expired", 410);
+        }
+
+        return cached;
+    }
+
     const url = await getUrlByCode(shortCode);
 
     if (!url.is_active) {
@@ -185,6 +217,8 @@ async function resolveShortUrl(shortCode) {
     if (url.expires_at && new Date(url.expires_at) <= new Date()) {
         throw createError("This short URL has expired", 410);
     }
+
+    setCachedUrl(url).catch(() => {});
 
     return url;
 }
@@ -271,12 +305,38 @@ async function deactivateShortUrlForUser(shortCode, userId) {
         throw createError("Short URL not found", 404);
     }
 
+    await invalidateCachedUrl(url.short_code);
+
     return url;
 }
 
-// Record a click for analytics.
-// Classifies the raw user-agent into broad categories, then stores
-// only the categories (plus normalized country code) — raw headers/IPs are never persisted.
+// Persist classified click directly to PostgreSQL (used by background job handler & fallback).
+async function recordClickNow({
+    urlId,
+    referrer,
+    userAgent = null,
+    deviceType,
+    browser,
+    os,
+    accessMethod = "direct",
+    country = "Unknown",
+}) {
+    const classified =
+        deviceType && browser && os ? { deviceType, browser, os } : parseUserAgent(userAgent);
+
+    return Url.recordClick({
+        urlId,
+        referrer,
+        deviceType: classified.deviceType,
+        browser: classified.browser,
+        os: classified.os,
+        accessMethod,
+        country,
+    });
+}
+
+// Classify at boundary and enqueue durable background click recording job (retried on transient DB error).
+// Raw user-agent and IP are never persisted in background_jobs or url_clicks.
 async function recordClick({
     urlId,
     referrer,
@@ -285,16 +345,22 @@ async function recordClick({
     country = "Unknown",
 }) {
     const { deviceType, browser, os } = parseUserAgent(userAgent);
-
-    return Url.recordClick({
+    const payload = {
         urlId,
-        referrer,
+        referrer: referrer || null,
         deviceType,
         browser,
         os,
         accessMethod,
         country,
-    });
+    };
+
+    try {
+        return await enqueueJob("record_click", payload, { maxAttempts: 4 });
+    } catch {
+        // Fallback direct write if queue table enqueue fails transiently
+        return recordClickNow(payload);
+    }
 }
 
 // Private analytics: only the owner can retrieve these statistics.
@@ -322,6 +388,7 @@ module.exports = {
     listUserUrls,
     assignUrlFolder,
     deactivateShortUrlForUser,
+    recordClickNow,
     recordClick,
     getUrlStats,
 };

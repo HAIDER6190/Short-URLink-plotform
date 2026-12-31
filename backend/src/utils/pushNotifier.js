@@ -1,5 +1,6 @@
 const webpush = require("web-push");
 const PushSubscription = require("../models/pushSubscription");
+const { enqueueJob } = require("../queue/queueAdapter");
 
 // Configure VAPID details once on load
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY;
@@ -18,21 +19,28 @@ function isConfigured() {
 }
 
 /**
- * Send a push notification to all subscriptions for a given user.
- * Automatically removes expired / invalid subscriptions.
+ * Deliver a push notification to all subscriptions for a given user immediately.
+ * Automatically removes expired / invalid subscriptions (404 / 410).
+ * Transient delivery failures (5xx / network errors) rethrow when all fail so
+ * the retry worker can re-attempt delivery safely.
  *
  * @param {number} userId
  * @param {{ title: string, body: string, url?: string }} payload
  */
-async function sendToUser(userId, { title, body, url }) {
-    if (!isConfigured()) return;
+async function deliverToUserNow(userId, { title, body, url }) {
+    if (!isConfigured()) return { skipped: true };
 
     const subscriptions = await PushSubscription.findByUserId(userId);
-    if (subscriptions.length === 0) return;
+    if (subscriptions.length === 0) return { sent: 0, failed: 0, total: 0 };
 
     const data = JSON.stringify({ title, body, url: url || "/dashboard" });
 
-    const results = await Promise.allSettled(
+    let transientErrors = 0;
+    let firstTransientError = null;
+    let sent = 0;
+    let failed = 0;
+
+    await Promise.allSettled(
         subscriptions.map((sub) =>
             webpush
                 .sendNotification(
@@ -42,20 +50,45 @@ async function sendToUser(userId, { title, body, url }) {
                     },
                     data
                 )
+                .then(() => {
+                    sent += 1;
+                })
                 .catch(async (err) => {
-                    // 404 or 410 means subscription expired — clean up
+                    failed += 1;
+                    // 404 or 410 means subscription expired — clean up without retrying
                     if (err.statusCode === 404 || err.statusCode === 410) {
                         await PushSubscription.removeById(sub.id);
+                        return;
                     }
-                    throw err;
+                    transientErrors += 1;
+                    if (!firstTransientError) firstTransientError = err;
                 })
         )
     );
 
-    const sent = results.filter((r) => r.status === "fulfilled").length;
-    const failed = results.filter((r) => r.status === "rejected").length;
+    if (transientErrors > 0 && sent === 0 && firstTransientError) {
+        throw firstTransientError;
+    }
 
     return { sent, failed, total: subscriptions.length };
 }
 
-module.exports = { isConfigured, sendToUser, getPublicKey: () => VAPID_PUBLIC_KEY };
+/**
+ * Enqueue a push notification job for reliable background delivery + retries.
+ */
+async function sendToUser(userId, { title, body, url }) {
+    if (!isConfigured() || !userId) return null;
+
+    return enqueueJob(
+        "send_push_notification",
+        { userId, title, body, url: url || "/dashboard" },
+        { maxAttempts: 4 }
+    );
+}
+
+module.exports = {
+    isConfigured,
+    sendToUser,
+    deliverToUserNow,
+    getPublicKey: () => VAPID_PUBLIC_KEY,
+};

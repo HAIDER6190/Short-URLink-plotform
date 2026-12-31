@@ -41,16 +41,17 @@ const User = {
         return rows[0] || null;
     },
 
-    async findById(id) {
+    async findById(id, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT id, full_name, email, is_active, role,
                    email_verified, email_verified_at, created_at, banned_until, ban_reason
             FROM users
             WHERE id = $1
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 
@@ -173,7 +174,7 @@ const User = {
     /**
      * Ban a user until a specific date with an optional reason.
      */
-    async banById(id, { bannedUntil, banReason }) {
+    async banById(id, { bannedUntil, banReason, db = pool }) {
         const query = `
             UPDATE users
             SET banned_until = $1, ban_reason = $2
@@ -181,14 +182,14 @@ const User = {
             RETURNING id, full_name, email, is_active, role, created_at, banned_until, ban_reason
         `;
 
-        const { rows } = await pool.query(query, [bannedUntil, banReason || null, id]);
+        const { rows } = await db.query(query, [bannedUntil, banReason || null, id]);
         return rows[0] || null;
     },
 
     /**
      * Remove a ban from a user.
      */
-    async unbanById(id) {
+    async unbanById(id, { db = pool } = {}) {
         const query = `
             UPDATE users
             SET banned_until = NULL, ban_reason = NULL
@@ -196,7 +197,7 @@ const User = {
             RETURNING id, full_name, email, is_active, role, created_at, banned_until, ban_reason
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 };

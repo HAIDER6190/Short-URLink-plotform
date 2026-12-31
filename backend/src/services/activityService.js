@@ -4,14 +4,13 @@
  * Centralized activity logging for the ShortLink platform.
  *
  * Rules:
- * - logActivity() NEVER throws — it is always fire-and-forget.
- * - Public link clicks remain in url_clicks (unchanged).
- * - Admin actions use actorType='admin', customer actions use 'customer'.
- * - Only log successful, completed actions.
+ * - logActivity() NEVER throws — enqueues onto background_jobs for automatic retry.
+ * - writeActivityLog() executes the PostgreSQL insert (used by jobWorker).
  * - Never log passwords, tokens, or sensitive personal data.
  */
 
 const pool = require("../config/db");
+const { enqueueJob } = require("../queue/queueAdapter");
 
 // ── Action Constants ───────────────────────────────────────────────────────
 
@@ -34,19 +33,41 @@ const ACTIONS = {
   WARNING_RECEIVED: "warning_received",
 };
 
-// ── Core Logging Function ─────────────────────────────────────────────────
+/**
+ * Persist an activity row directly in PostgreSQL (invoked by jobWorker).
+ */
+async function writeActivityLog({
+  actorUserId,
+  actorType = "customer",
+  action,
+  entityType = null,
+  entityId = null,
+  entityRef = null,
+  metadata = {},
+}) {
+  if (!actorUserId || !action) return null;
+
+  const { rows } = await pool.query(
+    `INSERT INTO activity_logs
+       (actor_user_id, actor_type, action, entity_type, entity_id, entity_ref, metadata, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+     RETURNING *`,
+    [
+      actorUserId,
+      actorType,
+      action,
+      entityType,
+      entityId ? String(entityId) : null,
+      entityRef,
+      JSON.stringify(metadata),
+    ]
+  );
+
+  return rows[0] || null;
+}
 
 /**
- * Log a single activity event.
- *
- * @param {object} opts
- * @param {string|number} opts.actorUserId  - The DB user id who performed the action
- * @param {string}        opts.actorType    - 'customer' | 'admin'
- * @param {string}        opts.action       - One of ACTIONS.*
- * @param {string}        [opts.entityType] - 'url' | 'account' | 'qr' | null
- * @param {string|number} [opts.entityId]   - DB id of the affected entity
- * @param {string}        [opts.entityRef]  - Human-readable ref (e.g. short_code)
- * @param {object}        [opts.metadata]   - Extra safe JSONB data
+ * Queue a single activity event safely without throwing.
  */
 async function logActivity({
   actorUserId,
@@ -60,24 +81,26 @@ async function logActivity({
   try {
     if (!actorUserId || !action) return;
 
-    await pool.query(
-      `INSERT INTO activity_logs
-         (actor_user_id, actor_type, action, entity_type, entity_id, entity_ref, metadata, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
-      [
+    await enqueueJob(
+      "log_activity",
+      {
         actorUserId,
         actorType,
         action,
         entityType,
-        entityId ? String(entityId) : null,
+        entityId: entityId ? String(entityId) : null,
         entityRef,
-        JSON.stringify(metadata),
-      ]
+        metadata,
+      },
+      { maxAttempts: 4 }
     );
   } catch (err) {
     // Activity logging must never break a business operation
-    console.error("[activityService] Failed to log activity:", err.message, { action, actorUserId });
+    console.error("[activityService] Failed to enqueue activity:", err.message, {
+      action,
+      actorUserId,
+    });
   }
 }
 
-module.exports = { logActivity, ACTIONS };
+module.exports = { logActivity, writeActivityLog, ACTIONS };

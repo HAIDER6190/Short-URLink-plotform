@@ -13,8 +13,11 @@ require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 process.env.NODE_ENV = "test";
 
 const app = require("../../src/app");
+const { startWorker, stopWorker } = require("../../src/queue/jobWorker");
 
 async function startTestServer() {
+    startWorker({ pollIntervalMs: 500 });
+
     const server = await new Promise((resolve, reject) => {
         const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
         listener.on("error", reject);
@@ -25,6 +28,7 @@ async function startTestServer() {
     const baseUrl = `http://127.0.0.1:${port}`;
 
     async function close() {
+        await stopWorker();
         if (!server.listening) return;
         await new Promise((resolve) => {
             server.close(() => resolve());

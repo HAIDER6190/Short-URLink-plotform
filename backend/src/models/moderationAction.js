@@ -14,6 +14,7 @@ const ModerationAction = {
         reason,
         adminNotes,
         deadline,
+        db = pool,
     }) {
         const query = `
             INSERT INTO moderation_actions (
@@ -36,22 +37,23 @@ const ModerationAction = {
             deadline || null,
         ];
 
-        const { rows } = await pool.query(query, values);
+        const { rows } = await db.query(query, values);
         return rows[0];
     },
 
     /**
      * Find a moderation action by ID.
      */
-    async findById(id) {
+    async findById(id, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT *
             FROM moderation_actions
             WHERE id = $1
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 
@@ -78,7 +80,7 @@ const ModerationAction = {
      * Check for an existing active (unresolved) warning on a short code.
      * Used to prevent duplicate warnings.
      */
-    async findActiveWarningForUrl(shortCode) {
+    async findActiveWarningForUrl(shortCode, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT *
             FROM moderation_actions
@@ -87,9 +89,10 @@ const ModerationAction = {
               AND resolved_at IS NULL
             ORDER BY created_at DESC
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [shortCode]);
+        const { rows } = await db.query(query, [shortCode]);
         return rows[0] || null;
     },
 
@@ -132,7 +135,7 @@ const ModerationAction = {
     /**
      * Update the email delivery status after attempting to send.
      */
-    async updateEmailStatus(id, { emailSent, emailError }) {
+    async updateEmailStatus(id, { emailSent, emailError, db = pool }) {
         const query = `
             UPDATE moderation_actions
             SET email_sent  = $1,
@@ -141,7 +144,7 @@ const ModerationAction = {
             RETURNING *
         `;
 
-        const { rows } = await pool.query(query, [
+        const { rows } = await db.query(query, [
             emailSent,
             emailError || null,
             id,
@@ -152,7 +155,7 @@ const ModerationAction = {
     /**
      * Resolve (close) a moderation action.
      */
-    async resolve(id, { resolvedBy, resolutionNote }) {
+    async resolve(id, { resolvedBy, resolutionNote, db = pool }) {
         const query = `
             UPDATE moderation_actions
             SET resolved_at     = NOW(),
@@ -162,7 +165,7 @@ const ModerationAction = {
             RETURNING *
         `;
 
-        const { rows } = await pool.query(query, [
+        const { rows } = await db.query(query, [
             resolvedBy,
             resolutionNote || null,
             id,

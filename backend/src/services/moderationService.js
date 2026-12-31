@@ -1,3 +1,4 @@
+const pool = require("../config/db");
 const AbuseReport = require("../models/abuseReport");
 const ModerationAction = require("../models/moderationAction");
 const UserNotification = require("../models/userNotification");
@@ -6,6 +7,7 @@ const User = require("../models/user");
 const adminService = require("./adminService");
 const pushNotifier = require("../utils/pushNotifier");
 const { logActivity, ACTIONS } = require("./activityService");
+const { invalidateCachedUrl } = require("../utils/urlCache");
 
 function createError(message, statusCode) {
     const error = new Error(message);
@@ -17,7 +19,7 @@ function createError(message, statusCode) {
 
 /**
  * Send a warning to the owner of a reported link.
- * Creates a moderation action, in-app notification, and sends an email.
+ * Creates a moderation action, in-app notification, and updates report atomically.
  */
 async function sendWarning(reportId, adminId, { reason, adminNotes, deadlineDays }) {
     if (!reason || !reason.trim()) {
@@ -32,86 +34,102 @@ async function sendWarning(reportId, adminId, { reason, adminNotes, deadlineDays
         );
     }
 
-    // Load the report
-    const report = await AbuseReport.findById(reportId);
-    if (!report) {
-        throw createError("Abuse report not found", 404);
-    }
-
-    // Find the URL by short code
-    const url = await Url.findByCode(report.short_code);
-    if (!url) {
-        throw createError(
-            `Link /${report.short_code} no longer exists. Cannot send a warning.`,
-            404
-        );
-    }
-
-    // Find the owner
-    const owner = await User.findById(url.user_id);
-    if (!owner) {
-        throw createError("Link owner not found", 404);
-    }
-
-    // Check for existing active warning on this URL
-    const existingWarning = await ModerationAction.findActiveWarningForUrl(report.short_code);
-    if (existingWarning) {
-        throw createError(
-            `An active warning already exists for /${report.short_code}. Resolve it before sending a new one.`,
-            409
-        );
-    }
-
-    // Calculate deadline
+    const trimmedReason = reason.trim();
     const deadline = new Date();
     deadline.setDate(deadline.getDate() + Number(deadlineDays));
 
-    // Create moderation action
-    const action = await ModerationAction.create({
-        reportId,
-        adminId,
-        targetUserId: owner.id,
-        targetUrlId: url.id,
-        shortCode: report.short_code,
-        actionType: "warning",
-        reason: reason.trim(),
-        adminNotes: adminNotes?.trim() || null,
-        deadline: deadline.toISOString(),
-    });
+    const { action, notification, owner, report, url } = await pool.withTransaction(
+        async (tx) => {
+            const reportRow = await AbuseReport.findById(reportId, {
+                db: tx,
+                forUpdate: true,
+            });
+            if (!reportRow) {
+                throw createError("Abuse report not found", 404);
+            }
 
-    // Create in-app notification
-    const notification = await UserNotification.create({
-        userId: owner.id,
-        moderationActionId: action.id,
-        title: `Warning: /${report.short_code} has been flagged`,
-        message: `Your link /${report.short_code} has been flagged for: ${reason.trim()}. Please take action by ${deadline.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.`,
-        type: "warning",
-    });
+            const urlRow = await Url.findByCode(reportRow.short_code, {
+                db: tx,
+                forUpdate: true,
+            });
+            if (!urlRow) {
+                throw createError(
+                    `Link /${reportRow.short_code} no longer exists. Cannot send a warning.`,
+                    404
+                );
+            }
 
-    // Send browser push notification (non-blocking)
-    pushNotifier.sendToUser(owner.id, {
-        title: `Warning: /${report.short_code} flagged`,
-        body: `Your link has been flagged for: ${reason.trim()}. Please take action.`,
-        url: "/dashboard/links",
-    }).catch(() => {});
+            const ownerRow = await User.findById(urlRow.user_id, { db: tx });
+            if (!ownerRow) {
+                throw createError("Link owner not found", 404);
+            }
 
-    // Email skipped — in-app notification only
-    const emailResult = { sent: false, skipped: true };
+            const existingWarning = await ModerationAction.findActiveWarningForUrl(
+                reportRow.short_code,
+                { db: tx, forUpdate: true }
+            );
+            if (existingWarning) {
+                throw createError(
+                    `An active warning already exists for /${reportRow.short_code}. Resolve it before sending a new one.`,
+                    409
+                );
+            }
 
-    await ModerationAction.updateEmailStatus(action.id, {
-        emailSent: false,
-        emailError: "in_app_only",
-    });
+            const createdAction = await ModerationAction.create({
+                reportId,
+                adminId,
+                targetUserId: ownerRow.id,
+                targetUrlId: urlRow.id,
+                shortCode: reportRow.short_code,
+                actionType: "warning",
+                reason: trimmedReason,
+                adminNotes: adminNotes?.trim() || null,
+                deadline: deadline.toISOString(),
+                db: tx,
+            });
 
-    // Update abuse report status
-    await AbuseReport.updateStatus(reportId, {
-        status: "reviewed",
-        reviewNotes: `Warning sent to ${owner.email}`,
-        actionTaken: "warning_sent",
-        reviewedBy: adminId,
-    });
+            const createdNotification = await UserNotification.create({
+                userId: ownerRow.id,
+                moderationActionId: createdAction.id,
+                title: `Warning: /${reportRow.short_code} has been flagged`,
+                message: `Your link /${reportRow.short_code} has been flagged for: ${trimmedReason}. Please take action by ${deadline.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.`,
+                type: "warning",
+                db: tx,
+            });
 
-    // Log activity: warning received by the target user
+            await ModerationAction.updateEmailStatus(createdAction.id, {
+                emailSent: false,
+                emailError: "in_app_only",
+                db: tx,
+            });
+
+            await AbuseReport.updateStatus(reportId, {
+                status: "reviewed",
+                reviewNotes: `Warning sent to ${ownerRow.email}`,
+                actionTaken: "warning_sent",
+                reviewedBy: adminId,
+                db: tx,
+            });
+
+            return {
+                action: createdAction,
+                notification: createdNotification,
+                owner: ownerRow,
+                report: reportRow,
+                url: urlRow,
+            };
+        }
+    );
+
+    // Side effects run strictly AFTER transaction COMMIT
+    pushNotifier
+        .sendToUser(owner.id, {
+            title: `Warning: /${report.short_code} flagged`,
+            body: `Your link has been flagged for: ${trimmedReason}. Please take action.`,
+            url: "/dashboard/links",
+        })
+        .catch(() => {});
+
     logActivity({
         actorUserId: adminId,
         actorType: "admin",
@@ -119,16 +137,17 @@ async function sendWarning(reportId, adminId, { reason, adminNotes, deadlineDays
         entityType: "url",
         entityId: url.id,
         entityRef: report.short_code,
-        metadata: { targetUserId: String(owner.id), reason: reason.trim() },
+        metadata: { targetUserId: String(owner.id), reason: trimmedReason },
     });
 
+    const emailResult = { sent: false, skipped: true };
     return { action, notification, emailResult };
 }
 
 // ── Deactivate Link & Notify ───────────────────────────────────────────
 
 /**
- * Deactivate a reported link and notify the owner.
+ * Deactivate a reported link and notify the owner atomically.
  * Uses existing Url.deactivateById() — only deactivates ONE specific URL.
  */
 async function deactivateAndNotify(reportId, adminId, { reason, adminNotes }) {
@@ -136,94 +155,112 @@ async function deactivateAndNotify(reportId, adminId, { reason, adminNotes }) {
         throw createError("Reason is required", 400);
     }
 
-    // Load the report
-    const report = await AbuseReport.findById(reportId);
-    if (!report) {
-        throw createError("Abuse report not found", 404);
-    }
+    const trimmedReason = reason.trim();
 
-    // Find the URL
-    const url = await Url.findByCode(report.short_code);
-    if (!url) {
-        throw createError(
-            `Link /${report.short_code} no longer exists.`,
-            404
-        );
-    }
+    const { action, notification, owner, url, report } = await pool.withTransaction(
+        async (tx) => {
+            const reportRow = await AbuseReport.findById(reportId, {
+                db: tx,
+                forUpdate: true,
+            });
+            if (!reportRow) {
+                throw createError("Abuse report not found", 404);
+            }
 
-    if (!url.is_active) {
-        throw createError(
-            `Link /${report.short_code} is already deactivated.`,
-            400
-        );
-    }
+            const urlRow = await Url.findByCode(reportRow.short_code, {
+                db: tx,
+                forUpdate: true,
+            });
+            if (!urlRow) {
+                throw createError(
+                    `Link /${reportRow.short_code} no longer exists.`,
+                    404
+                );
+            }
 
-    // Find the owner
-    const owner = await User.findById(url.user_id);
+            if (!urlRow.is_active) {
+                throw createError(
+                    `Link /${reportRow.short_code} is already deactivated.`,
+                    400
+                );
+            }
 
-    // Deactivate the specific URL using existing logic
-    await Url.deactivateById(url.id);
+            const ownerRow = await User.findById(urlRow.user_id, { db: tx });
 
-    // If there's an active warning for this URL, resolve it
-    const existingWarning = await ModerationAction.findActiveWarningForUrl(report.short_code);
-    if (existingWarning) {
-        await ModerationAction.resolve(existingWarning.id, {
-            resolvedBy: adminId,
-            resolutionNote: "Link deactivated by admin",
-        });
-    }
+            await Url.deactivateById(urlRow.id, { db: tx });
 
-    // Create moderation action
-    const action = await ModerationAction.create({
-        reportId,
-        adminId,
-        targetUserId: owner?.id || null,
-        targetUrlId: url.id,
-        shortCode: report.short_code,
-        actionType: "link_deactivation",
-        reason: reason.trim(),
-        adminNotes: adminNotes?.trim() || null,
-    });
+            const existingWarning = await ModerationAction.findActiveWarningForUrl(
+                reportRow.short_code,
+                { db: tx, forUpdate: true }
+            );
+            if (existingWarning) {
+                await ModerationAction.resolve(existingWarning.id, {
+                    resolvedBy: adminId,
+                    resolutionNote: "Link deactivated by admin",
+                    db: tx,
+                });
+            }
 
-    let notification = null;
+            const createdAction = await ModerationAction.create({
+                reportId,
+                adminId,
+                targetUserId: ownerRow?.id || null,
+                targetUrlId: urlRow.id,
+                shortCode: reportRow.short_code,
+                actionType: "link_deactivation",
+                reason: trimmedReason,
+                adminNotes: adminNotes?.trim() || null,
+                db: tx,
+            });
+
+            let createdNotification = null;
+            if (ownerRow) {
+                createdNotification = await UserNotification.create({
+                    userId: ownerRow.id,
+                    moderationActionId: createdAction.id,
+                    title: `Link /${reportRow.short_code} deactivated`,
+                    message: `An administrator has deactivated your link /${reportRow.short_code}. Reason: ${trimmedReason}`,
+                    type: "link_deactivated",
+                    db: tx,
+                });
+            }
+
+            await ModerationAction.updateEmailStatus(createdAction.id, {
+                emailSent: false,
+                emailError: "in_app_only",
+                db: tx,
+            });
+
+            await AbuseReport.updateStatus(reportId, {
+                status: "reviewed",
+                reviewNotes: `Link /${reportRow.short_code} deactivated`,
+                actionTaken: "link_deactivated",
+                reviewedBy: adminId,
+                db: tx,
+            });
+
+            return {
+                action: createdAction,
+                notification: createdNotification,
+                owner: ownerRow,
+                url: urlRow,
+                report: reportRow,
+            };
+        }
+    );
+
+    // Side effects run strictly AFTER transaction COMMIT
+    await invalidateCachedUrl(url.short_code);
 
     if (owner) {
-        // Create in-app notification
-        notification = await UserNotification.create({
-            userId: owner.id,
-            moderationActionId: action.id,
-            title: `Link /${report.short_code} deactivated`,
-            message: `An administrator has deactivated your link /${report.short_code}. Reason: ${reason.trim()}`,
-            type: "link_deactivated",
-        });
+        pushNotifier
+            .sendToUser(owner.id, {
+                title: `Link /${report.short_code} deactivated`,
+                body: `Your link has been deactivated. Reason: ${trimmedReason}`,
+                url: "/dashboard/links",
+            })
+            .catch(() => {});
 
-        // Send browser push notification (non-blocking)
-        pushNotifier.sendToUser(owner.id, {
-            title: `Link /${report.short_code} deactivated`,
-            body: `Your link has been deactivated. Reason: ${reason.trim()}`,
-            url: "/dashboard/links",
-        }).catch(() => {});
-
-    }
-
-    // Email skipped — in-app notification only
-    const emailResult = { sent: false, skipped: true };
-
-    await ModerationAction.updateEmailStatus(action.id, {
-        emailSent: false,
-        emailError: "in_app_only",
-    });
-
-    // Update abuse report status
-    await AbuseReport.updateStatus(reportId, {
-        status: "reviewed",
-        reviewNotes: `Link /${report.short_code} deactivated`,
-        actionTaken: "link_deactivated",
-        reviewedBy: adminId,
-    });
-
-    // Log activity: link deactivated by admin via moderation
-    if (owner) {
         logActivity({
             actorUserId: adminId,
             actorType: "admin",
@@ -231,18 +268,18 @@ async function deactivateAndNotify(reportId, adminId, { reason, adminNotes }) {
             entityType: "url",
             entityId: url.id,
             entityRef: report.short_code,
-            metadata: { targetUserId: String(owner.id), reason: reason.trim() },
+            metadata: { targetUserId: String(owner.id), reason: trimmedReason },
         });
     }
 
+    const emailResult = { sent: false, skipped: true };
     return { action, notification, emailResult, url };
 }
 
 // ── Ban Account (from report) ──────────────────────────────────────────
 
 /**
- * Ban the owner of a reported link's account.
- * Reuses existing adminService.banUser().
+ * Ban the owner of a reported link's account atomically with moderation records.
  */
 async function banAccountFromReport(reportId, adminId, { duration, reason }) {
     if (!reason || !reason.trim()) {
@@ -253,75 +290,100 @@ async function banAccountFromReport(reportId, adminId, { duration, reason }) {
         throw createError("Ban duration is required", 400);
     }
 
-    // Load the report
-    const report = await AbuseReport.findById(reportId);
-    if (!report) {
-        throw createError("Abuse report not found", 404);
-    }
+    const trimmedReason = reason.trim();
 
-    // Find the URL to get owner
-    const url = await Url.findByCode(report.short_code);
-    if (!url) {
-        throw createError(
-            `Link /${report.short_code} no longer exists. Cannot determine account owner.`,
-            404
-        );
-    }
+    const { action, notification, bannedUser, owner, report } = await pool.withTransaction(
+        async (tx) => {
+            const reportRow = await AbuseReport.findById(reportId, {
+                db: tx,
+                forUpdate: true,
+            });
+            if (!reportRow) {
+                throw createError("Abuse report not found", 404);
+            }
 
-    const owner = await User.findById(url.user_id);
-    if (!owner) {
-        throw createError("Link owner not found", 404);
-    }
+            const urlRow = await Url.findByCode(reportRow.short_code, { db: tx });
+            if (!urlRow) {
+                throw createError(
+                    `Link /${reportRow.short_code} no longer exists. Cannot determine account owner.`,
+                    404
+                );
+            }
 
-    // Ban using existing adminService (handles validation, self-ban prevention, etc.)
-    const bannedUser = await adminService.banUser(url.user_id, adminId, {
-        duration,
-        reason: reason.trim(),
+            const ownerRow = await User.findById(urlRow.user_id, { db: tx });
+            if (!ownerRow) {
+                throw createError("Link owner not found", 404);
+            }
+
+            const updatedBannedUser = await adminService.banUser(urlRow.user_id, adminId, {
+                duration,
+                reason: trimmedReason,
+                db: tx,
+            });
+
+            const createdAction = await ModerationAction.create({
+                reportId,
+                adminId,
+                targetUserId: ownerRow.id,
+                targetUrlId: urlRow.id,
+                shortCode: reportRow.short_code,
+                actionType: "account_ban",
+                reason: trimmedReason,
+                db: tx,
+            });
+
+            const createdNotification = await UserNotification.create({
+                userId: ownerRow.id,
+                moderationActionId: createdAction.id,
+                title: "Account suspended",
+                message: `Your account has been suspended. Reason: ${trimmedReason}`,
+                type: "account_banned",
+                db: tx,
+            });
+
+            await ModerationAction.updateEmailStatus(createdAction.id, {
+                emailSent: false,
+                emailError: "in_app_only",
+                db: tx,
+            });
+
+            await AbuseReport.updateStatus(reportId, {
+                status: "reviewed",
+                reviewNotes: `Account ${ownerRow.email} banned (${duration})`,
+                actionTaken: "account_banned",
+                reviewedBy: adminId,
+                db: tx,
+            });
+
+            return {
+                action: createdAction,
+                notification: createdNotification,
+                bannedUser: updatedBannedUser,
+                owner: ownerRow,
+                report: reportRow,
+            };
+        }
+    );
+
+    // Side effects run strictly AFTER transaction COMMIT
+    logActivity({
+        actorUserId: adminId,
+        actorType: "admin",
+        action: ACTIONS.ACCOUNT_BANNED,
+        entityType: "account",
+        entityId: owner.id,
+        metadata: { targetUserId: String(owner.id), duration, reason: trimmedReason },
     });
 
-    // Create moderation action
-    const action = await ModerationAction.create({
-        reportId,
-        adminId,
-        targetUserId: owner.id,
-        targetUrlId: url.id,
-        shortCode: report.short_code,
-        actionType: "account_ban",
-        reason: reason.trim(),
-    });
+    pushNotifier
+        .sendToUser(owner.id, {
+            title: "Account suspended",
+            body: `Your account has been suspended. Reason: ${trimmedReason}`,
+            url: "/dashboard",
+        })
+        .catch(() => {});
 
-    // Create in-app notification
-    const notification = await UserNotification.create({
-        userId: owner.id,
-        moderationActionId: action.id,
-        title: "Account suspended",
-        message: `Your account has been suspended. Reason: ${reason.trim()}`,
-        type: "account_banned",
-    });
-
-    // Send browser push notification (non-blocking)
-    pushNotifier.sendToUser(owner.id, {
-        title: "Account suspended",
-        body: `Your account has been suspended. Reason: ${reason.trim()}`,
-        url: "/dashboard",
-    }).catch(() => {});
-
-    // Email skipped — in-app notification only
     const emailResult = { sent: false, skipped: true };
-
-    await ModerationAction.updateEmailStatus(action.id, {
-        emailSent: false,
-        emailError: "in_app_only",
-    });
-
-    // Update abuse report status
-    await AbuseReport.updateStatus(reportId, {
-        status: "reviewed",
-        reviewNotes: `Account ${owner.email} banned (${duration})`,
-        actionTaken: "account_banned",
-        reviewedBy: adminId,
-    });
-
     return { action, notification, emailResult, user: bannedUser };
 }
 

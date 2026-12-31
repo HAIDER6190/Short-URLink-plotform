@@ -1,8 +1,12 @@
 const AbuseReport = require("../models/abuseReport");
+const ModerationAction = require("../models/moderationAction");
+const UserNotification = require("../models/userNotification");
 const Url = require("../models/url");
 const User = require("../models/user");
 const pool = require("../config/db");
+const pushNotifier = require("../utils/pushNotifier");
 const { logActivity, ACTIONS } = require("./activityService");
+const { invalidateCachedUrl } = require("../utils/urlCache");
 
 function createError(message, statusCode) {
     const error = new Error(message);
@@ -71,34 +75,116 @@ async function listAllUrls() {
 }
 
 /**
- * Deactivate any URL by its database ID, regardless of owner.
+ * Deactivate any URL by its database ID, notify the owner with the reason,
+ * record a moderation action, and log admin activity.
  */
-async function deactivateUrl(id) {
-    const url = await Url.findById(id);
+async function deactivateUrl(id, { adminId = null, reason = null } = {}) {
+    const trimmedReason = typeof reason === "string" ? reason.trim() : "";
 
-    if (!url) {
-        throw createError("URL not found", 404);
+    if (adminId && !trimmedReason) {
+        throw createError("Deactivation reason is required.", 400);
     }
 
-    if (!url.is_active) {
-        throw createError("URL is already deactivated", 400);
+    const { deactivatedUrl, owner, notification } = await pool.withTransaction(
+        async (tx) => {
+            const url = await Url.findById(id, { db: tx, forUpdate: true });
+
+            if (!url) {
+                throw createError("URL not found", 404);
+            }
+
+            if (!url.is_active) {
+                throw createError("URL is already deactivated", 400);
+            }
+
+            const updatedUrl = await Url.deactivateById(id, { db: tx });
+            const ownerRow = await User.findById(url.user_id, { db: tx });
+
+            // Resolve any open active warning for this URL
+            const existingWarning = await ModerationAction.findActiveWarningForUrl(
+                url.short_code,
+                { db: tx, forUpdate: true }
+            );
+            if (existingWarning) {
+                await ModerationAction.resolve(existingWarning.id, {
+                    resolvedBy: adminId || null,
+                    resolutionNote: "Link deactivated by admin",
+                    db: tx,
+                });
+            }
+
+            let createdNotification = null;
+
+            if (adminId && trimmedReason) {
+                const action = await ModerationAction.create({
+                    reportId: null,
+                    adminId,
+                    targetUserId: ownerRow?.id || url.user_id,
+                    targetUrlId: url.id,
+                    shortCode: url.short_code,
+                    actionType: "link_deactivation",
+                    reason: trimmedReason,
+                    db: tx,
+                });
+
+                await ModerationAction.updateEmailStatus(action.id, {
+                    emailSent: false,
+                    emailError: "in_app_only",
+                    db: tx,
+                });
+
+                if (ownerRow) {
+                    createdNotification = await UserNotification.create({
+                        userId: ownerRow.id,
+                        moderationActionId: action.id,
+                        title: `Link /${url.short_code} deactivated`,
+                        message: `An administrator has deactivated your link /${url.short_code}. Reason: ${trimmedReason}`,
+                        type: "link_deactivated",
+                        db: tx,
+                    });
+                }
+            }
+
+            return {
+                deactivatedUrl: updatedUrl,
+                owner: ownerRow,
+                notification: createdNotification,
+            };
+        }
+    );
+
+    // Side effects run strictly AFTER transaction COMMIT
+    await invalidateCachedUrl(deactivatedUrl.short_code);
+
+    if (owner && trimmedReason) {
+        pushNotifier
+            .sendToUser(owner.id, {
+                title: `Link /${deactivatedUrl.short_code} deactivated`,
+                body: `Your link has been deactivated. Reason: ${trimmedReason}`,
+                url: "/dashboard/links",
+            })
+            .catch(() => {});
     }
 
-    const deactivatedUrl = await Url.deactivateById(id);
+    if (adminId) {
+        logActivity({
+            actorUserId: adminId,
+            actorType: "admin",
+            action: ACTIONS.LINK_DEACTIVATED_BY_ADMIN,
+            entityType: "url",
+            entityId: id,
+            entityRef: deactivatedUrl.short_code,
+            metadata: {
+                targetUserId: String(deactivatedUrl.user_id),
+                targetUserEmail: owner?.email || null,
+                reason: trimmedReason || null,
+            },
+        });
+    }
 
-    // No actorId available here — called from adminController without adminId param.
-    // Log with entityRef only; actorUserId is null (admin context, no specific actor tracked at service level).
-    // For full actor tracking, adminId would need to be passed through the call chain.
-    logActivity({
-        actorUserId: null,
-        actorType: "admin",
-        action: ACTIONS.LINK_DEACTIVATED_BY_ADMIN,
-        entityType: "url",
-        entityId: id,
-        entityRef: deactivatedUrl.short_code,
-    });
-
-    return deactivatedUrl;
+    return adminId
+        ? { url: deactivatedUrl, notification }
+        : deactivatedUrl;
 }
 
 // ── Users ──────────────────────────────────────────────────────────────
@@ -222,22 +308,12 @@ async function getUserDetail(id, { period = "30d" } = {}) {
  * @param {string} opts.duration  "15d" | "30d" | "90d" | "permanent"
  * @param {string} [opts.reason]  Optional reason
  */
-async function banUser(id, adminId, { duration, reason }) {
+async function banUser(id, adminId, { duration, reason, db = null } = {}) {
     if (String(id) === String(adminId)) {
         throw createError("You cannot ban your own account", 400);
     }
 
-    const user = await User.findById(id);
-
-    if (!user) {
-        throw createError("User not found", 404);
-    }
-
-    if (user.role === "admin") {
-        throw createError("Admin accounts cannot be banned", 400);
-    }
-
-    // Parse duration → bannedUntil date
+    // Parse duration → bannedUntil date before acquiring DB connection
     let bannedUntil;
     if (duration === "permanent") {
         bannedUntil = new Date("9999-12-31T23:59:59.000Z");
@@ -257,17 +333,37 @@ async function banUser(id, adminId, { duration, reason }) {
         bannedUntil.setDate(bannedUntil.getDate() + days);
     }
 
-    const bannedUser = await User.banById(id, { bannedUntil: bannedUntil.toISOString(), banReason: reason });
+    const execute = async (tx) => {
+        const user = await User.findById(id, { db: tx, forUpdate: true });
 
-    // Log admin action (fire-and-forget)
-    logActivity({
-        actorUserId: adminId,
-        actorType: "admin",
-        action: ACTIONS.ACCOUNT_BANNED,
-        entityType: "account",
-        entityId: id,
-        metadata: { targetUserId: String(id), duration, reason: reason || null },
-    });
+        if (!user) {
+            throw createError("User not found", 404);
+        }
+
+        if (user.role === "admin") {
+            throw createError("Admin accounts cannot be banned", 400);
+        }
+
+        return User.banById(id, {
+            bannedUntil: bannedUntil.toISOString(),
+            banReason: reason,
+            db: tx,
+        });
+    };
+
+    const bannedUser = db ? await execute(db) : await pool.withTransaction(execute);
+
+    // Log admin action only after transaction commits (or when caller owns tx, still after ban update)
+    if (!db) {
+        logActivity({
+            actorUserId: adminId,
+            actorType: "admin",
+            action: ACTIONS.ACCOUNT_BANNED,
+            entityType: "account",
+            entityId: id,
+            metadata: { targetUserId: String(id), duration, reason: reason || null },
+        });
+    }
 
     return bannedUser;
 }
@@ -280,19 +376,21 @@ async function unbanUser(id, adminId) {
         throw createError("You cannot unban your own account", 400);
     }
 
-    const user = await User.findById(id);
+    const unbannedUser = await pool.withTransaction(async (tx) => {
+        const user = await User.findById(id, { db: tx, forUpdate: true });
 
-    if (!user) {
-        throw createError("User not found", 404);
-    }
+        if (!user) {
+            throw createError("User not found", 404);
+        }
 
-    if (!user.banned_until || new Date(user.banned_until) <= new Date()) {
-        throw createError("This user is not currently banned", 400);
-    }
+        if (!user.banned_until || new Date(user.banned_until) <= new Date()) {
+            throw createError("This user is not currently banned", 400);
+        }
 
-    const unbannedUser = await User.unbanById(id);
+        return User.unbanById(id, { db: tx });
+    });
 
-    // Log admin action (fire-and-forget)
+    // Log admin action after commit (fire-and-forget)
     logActivity({
         actorUserId: adminId,
         actorType: "admin",

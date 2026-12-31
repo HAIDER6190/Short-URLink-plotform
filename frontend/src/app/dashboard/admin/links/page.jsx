@@ -24,10 +24,18 @@ export default function AdminLinksPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [pendingLink, setPendingLink] = useState(null);
+  const [deactivateReason, setDeactivateReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [now, setNow] = useState(() => Date.now());
+
+  const DEACTIVATION_PRESETS = [
+    "Policy violation",
+    "Spam or abusive behavior",
+    "Phishing or malicious destination",
+    "Misleading or broken destination",
+  ];
 
   const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
@@ -54,17 +62,19 @@ export default function AdminLinksPage() {
   }, []);
 
   const handleDeactivate = async () => {
-    if (!pendingLink) return;
+    const trimmedReason = deactivateReason.trim();
+    if (!pendingLink || !trimmedReason) return;
     setSaving(true);
     setError(null);
     try {
-      await adminApi.deactivateUrl(pendingLink.id);
+      await adminApi.deactivateUrl(pendingLink.id, { reason: trimmedReason });
       setLinks((current) =>
         current.map((link) =>
           link.id === pendingLink.id ? { ...link, is_active: false } : link
         )
       );
       setPendingLink(null);
+      setDeactivateReason("");
     } catch (err) {
       setError(err.message || "Could not deactivate this link.");
     } finally {
@@ -300,7 +310,10 @@ export default function AdminLinksPage() {
                         {status.id === "active" && (
                           <button
                             type="button"
-                            onClick={() => setPendingLink(link)}
+                            onClick={() => {
+                              setDeactivateReason("");
+                              setPendingLink(link);
+                            }}
                             className="p-1.5 rounded-lg text-[#8697C4] dark:text-gray-400 hover:text-red-600 dark:hover:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/40 transition-colors"
                             title="Deactivate Link"
                             aria-label="Deactivate Link"
@@ -329,14 +342,63 @@ export default function AdminLinksPage() {
             <h3 className="text-base font-semibold text-[#1A1D2E] dark:text-white">
               Deactivate link /{pendingLink.short_code}?
             </h3>
-            <p className="text-xs text-[#8697C4] dark:text-gray-400 mt-2 leading-relaxed">
-              /{pendingLink.short_code} will immediately stop redirecting and return a 410 Gone response. This administrative action applies even if another user owns it.
+            <p className="text-xs text-[#8697C4] dark:text-gray-400 mt-1.5 leading-relaxed">
+              /{pendingLink.short_code} will immediately return a 410 Gone response. The owner{pendingLink.owner_email ? ` (${pendingLink.owner_email})` : ""} will receive a notification with your reason below.
             </p>
-            <div className="mt-6 flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setPendingLink(null)} disabled={saving}>
+
+            <div className="mt-4">
+              <label
+                htmlFor="admin-deactivate-reason"
+                className="block text-xs font-semibold text-[#1A1D2E] dark:text-white mb-1.5"
+              >
+                Reason for deactivation <span className="text-red-500">*</span>
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {DEACTIVATION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDeactivateReason(preset)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                      deactivateReason === preset
+                        ? "bg-[#3D52A0] text-white border-[#3D52A0]"
+                        : "bg-[#EDE8F5]/60 dark:bg-[#2A2D3E] text-[#3D52A0] dark:text-[#ADBBDA] border-[#ADBBDA]/50 dark:border-[#3A3D4E] hover:border-[#7091E6]"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                id="admin-deactivate-reason"
+                rows={3}
+                maxLength={500}
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                placeholder="Explain why this link is being deactivated (visible to the link owner)..."
+                className="w-full bg-[#EDE8F5]/40 dark:bg-[#2A2D3E]/60 border border-[#ADBBDA]/60 dark:border-[#3A3D4E] rounded-xl px-3 py-2 text-xs text-[#1A1D2E] dark:text-white placeholder-[#8697C4]/70 dark:placeholder-gray-500 outline-none focus:border-[#7091E6] resize-none"
+              />
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setPendingLink(null);
+                  setDeactivateReason("");
+                }}
+                disabled={saving}
+              >
                 Cancel
               </Button>
-              <Button variant="danger" size="sm" loading={saving} onClick={handleDeactivate}>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={saving}
+                disabled={saving || !deactivateReason.trim()}
+                onClick={handleDeactivate}
+              >
                 Confirm Deactivation
               </Button>
             </div>

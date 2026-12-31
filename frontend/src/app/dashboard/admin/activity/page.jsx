@@ -179,29 +179,48 @@ function RecentActivity({ data, loading, router }) {
 
   return (
     <div className="space-y-2">
-      {data.map((row) => (
-        <div
-          key={row.id}
-          className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer hover:shadow-sm transition-shadow ${actionBg(row.action)}`}
-          onClick={() => row.actor_user_id && router.push(`/dashboard/admin/users/${row.actor_user_id}`)}
-          title={row.actor_user_id ? "View customer" : undefined}
-        >
-          <div className="w-8 h-8 rounded-lg bg-white/60 dark:bg-black/20 flex items-center justify-center shrink-0">
-            <Activity className={`w-4 h-4 ${actionColor(row.action)}`} />
+      {data.map((row) => {
+        const targetId = row.metadata?.targetUserId || row.actor_user_id;
+        const primaryPerson =
+          row.actor_type === "admin"
+            ? row.target_user_name ||
+              row.target_user_email ||
+              row.metadata?.targetUserEmail ||
+              (row.actor_name ? `Admin: ${row.actor_name}` : "Admin action")
+            : row.actor_name || row.actor_email || `User #${row.actor_user_id}`;
+        const reason = row.metadata?.reason;
+
+        return (
+          <div
+            key={row.id}
+            className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer hover:shadow-sm transition-shadow ${actionBg(row.action)}`}
+            onClick={() => targetId && router.push(`/dashboard/admin/users/${targetId}`)}
+            title={targetId ? "View customer" : undefined}
+          >
+            <div className="w-8 h-8 rounded-lg bg-white/60 dark:bg-black/20 flex items-center justify-center shrink-0">
+              <Activity className={`w-4 h-4 ${actionColor(row.action)}`} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-[#1A1D2E] dark:text-white truncate">
+                {primaryPerson}
+                {row.actor_type === "admin" && row.actor_name && (row.target_user_name || row.target_user_email || row.metadata?.targetUserEmail) && (
+                  <span className="ml-1.5 text-[11px] font-normal text-[#8697C4] dark:text-[#ADBBDA]">
+                    (by {row.actor_name})
+                  </span>
+                )}
+              </p>
+              <p className={`text-xs font-medium truncate ${actionColor(row.action)}`}>
+                {formatAction(row.action)}
+                {row.entity_ref ? ` · ${row.entity_ref}` : ""}
+                {reason ? ` — ${reason}` : ""}
+              </p>
+            </div>
+            <span className="text-xs text-[#8697C4] dark:text-[#ADBBDA] shrink-0 ml-2" title={formatAbsolute(row.created_at)}>
+              {relativeTime(row.created_at)}
+            </span>
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-[#1A1D2E] dark:text-white truncate">
-              {row.actor_name || row.actor_email || `User #${row.actor_user_id}`}
-            </p>
-            <p className={`text-xs font-medium ${actionColor(row.action)}`}>
-              {formatAction(row.action)}{row.entity_ref ? ` · ${row.entity_ref}` : ""}
-            </p>
-          </div>
-          <span className="text-xs text-[#8697C4] dark:text-[#ADBBDA] shrink-0 ml-2" title={formatAbsolute(row.created_at)}>
-            {relativeTime(row.created_at)}
-          </span>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -325,24 +344,40 @@ function ExplorerTable({ period, router }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDE8F5] dark:divide-[#2A2D3E]">
-              {rows.map((row) => (
+              {rows.map((row) => {
+                const targetId = row.metadata?.targetUserId || row.actor_user_id;
+                const displayName =
+                  row.actor_type === "admin"
+                    ? row.target_user_name || row.target_user_email || row.metadata?.targetUserEmail || row.actor_name || "Admin action"
+                    : row.actor_name || `User #${row.actor_user_id}`;
+                const displayEmail =
+                  row.actor_type === "admin"
+                    ? row.target_user_email || row.metadata?.targetUserEmail || (row.actor_name ? `Admin: ${row.actor_name}` : row.actor_email)
+                    : row.actor_email;
+
+                return (
                 <tr
                   key={row.id}
                   className="hover:bg-[#EDE8F5]/40 dark:hover:bg-[#2A2D3E]/60 transition-colors cursor-pointer"
-                  onClick={() => row.actor_user_id && router.push(`/dashboard/admin/users/${row.actor_user_id}`)}
+                  onClick={() => targetId && router.push(`/dashboard/admin/users/${targetId}`)}
                 >
                   <td className="px-4 py-3">
-                    <div className="font-medium text-[#1A1D2E] dark:text-white truncate max-w-[140px]">
-                      {row.actor_name || `User #${row.actor_user_id}`}
+                    <div className="font-medium text-[#1A1D2E] dark:text-white truncate max-w-[160px]">
+                      {displayName}
                     </div>
-                    <div className="text-xs text-[#8697C4] dark:text-[#ADBBDA] truncate max-w-[140px]">
-                      {row.actor_email}
+                    <div className="text-xs text-[#8697C4] dark:text-[#ADBBDA] truncate max-w-[160px]">
+                      {displayEmail}
                     </div>
                   </td>
                   <td className="px-4 py-3">
                     <span className={`text-xs font-semibold ${actionColor(row.action)}`}>
                       {formatAction(row.action)}
                     </span>
+                    {row.metadata?.reason && (
+                      <p className="text-[11px] text-[#8697C4] dark:text-[#ADBBDA] truncate max-w-[220px] mt-0.5" title={row.metadata.reason}>
+                        {row.metadata.reason}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3 hidden sm:table-cell">
                     <span className="font-mono text-xs text-[#8697C4] dark:text-[#ADBBDA]">
@@ -360,7 +395,8 @@ function ExplorerTable({ period, router }) {
                     </span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

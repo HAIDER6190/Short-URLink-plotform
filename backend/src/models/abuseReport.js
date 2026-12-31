@@ -48,15 +48,16 @@ const AbuseReport = {
     /**
      * Find a single report by ID.
      */
-    async findById(id) {
+    async findById(id, { db = pool, forUpdate = false } = {}) {
         const query = `
             SELECT *
             FROM abuse_reports
             WHERE id = $1
             LIMIT 1
+            ${forUpdate ? "FOR UPDATE" : ""}
         `;
 
-        const { rows } = await pool.query(query, [id]);
+        const { rows } = await db.query(query, [id]);
         return rows[0] || null;
     },
 
@@ -81,7 +82,7 @@ const AbuseReport = {
     /**
      * Update a report's review status and metadata.
      */
-    async updateStatus(id, { status, reviewNotes, actionTaken, reviewedBy }) {
+    async updateStatus(id, { status, reviewNotes, actionTaken, reviewedBy, db = pool }) {
         const query = `
             UPDATE abuse_reports
             SET status       = $1,
@@ -94,7 +95,7 @@ const AbuseReport = {
         `;
 
         const values = [status, reviewNotes, actionTaken, reviewedBy, id];
-        const { rows } = await pool.query(query, values);
+        const { rows } = await db.query(query, values);
         return rows[0] || null;
     },
 };

@@ -1,5 +1,6 @@
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { createRateLimiter } = require("../middleware/rateLimiter");
+const { idempotentUrlCreation } = require("../middleware/idempotency");
 
 const {
     createUrl,
@@ -16,21 +17,21 @@ const { requireAuth } = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
-const createUrlLimiter = rateLimit({
+const createUrlLimiter = createRateLimiter({
+    name: "create-url",
     windowMs: 15 * 60 * 1000,
     limit: process.env.NODE_ENV === "test" ? 1000 : 30,
     standardHeaders: true,
-    legacyHeaders: false,
     message: {
         error: "Too many URL creation requests. Please try again later.",
     },
 });
 
-const checkAliasLimiter = rateLimit({
+const checkAliasLimiter = createRateLimiter({
+    name: "check-alias",
     windowMs: 60 * 1000,
     limit: 60,
     standardHeaders: true,
-    legacyHeaders: false,
     message: {
         error: "Too many alias-check requests. Please slow down.",
     },
@@ -39,7 +40,7 @@ const checkAliasLimiter = rateLimit({
 // Advisory alias availability check — must come BEFORE /:code routes
 router.get("/check-alias", requireAuth, checkAliasLimiter, checkAlias);
 
-router.post("/", requireAuth, createUrlLimiter, createUrl);
+router.post("/", requireAuth, createUrlLimiter, idempotentUrlCreation, createUrl);
 router.get("/", requireAuth, listUrls);
 router.get("/:code", requireAuth, getUrlDetails);
 router.patch("/:code/folder", requireAuth, moveUrlToFolder);

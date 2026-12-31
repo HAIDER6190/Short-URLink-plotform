@@ -1,11 +1,12 @@
 const express = require("express");
-const rateLimit = require("express-rate-limit");
+const { createRateLimiter } = require("../middleware/rateLimiter");
 const abuseReportController = require("../controllers/abuseReportController");
 
 const router = express.Router();
 
 // Rate limit for abuse report submissions to prevent spam
-const abuseReportLimiter = rateLimit({
+const abuseReportLimiter = createRateLimiter({
+    name: "abuse-report",
     windowMs: 60 * 60 * 1000, // 1 hour
     limit: parseInt(
         process.env.ABUSE_REPORT_RATE_LIMIT ||
@@ -13,7 +14,6 @@ const abuseReportLimiter = rateLimit({
         10
     ),
     standardHeaders: true,
-    legacyHeaders: false,
     message: {
         error: "Too many abuse report submissions. Please try again later.",
     },

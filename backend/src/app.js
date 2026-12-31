@@ -3,21 +3,15 @@ require("dotenv").config();
 const express = require("express");
 const helmet = require("helmet");
 const cors = require("cors");
-const rateLimit = require("express-rate-limit");
 
-const urlRoutes = require("./routes/url_routes");
+const { createRateLimiter } = require("./middleware/rateLimiter");
+const { pingRedis } = require("./config/redis");
+
 const { redirectUrl, previewUrl } = require("./controllers/url_controller");
+const { createV1Router } = require("./routes/v1");
 
 const errorMiddleware = require("./middleware/error_middle");
 const notFoundMiddleware = require("./middleware/notfound");
-
-const authRoutes = require("./routes/authRoute");
-const userRoutes = require("./routes/userRoute");
-const analyticsRoutes = require("./routes/analyticsRoute");
-const abuseReportRoutes = require("./routes/abuseReportRoute");
-const adminRoutes = require("./routes/adminRoutes");
-const notificationRoutes = require("./routes/notificationRoutes");
-const folderRoutes = require("./routes/folderRoutes");
 
 const app = express();
 
@@ -45,52 +39,51 @@ app.use(
     cors({
         origin: ALLOWED_ORIGINS,
         credentials: true,
+        exposedHeaders: ["Idempotency-Replayed", "X-API-Version"],
     })
 );
 
 app.use(express.json({ limit: "10kb" }));
 
-app.get("/health", (req, res) => {
+app.get("/health", async (req, res) => {
+    const redis = await pingRedis();
     res.status(200).json({
         status: "ok",
         service: "ShortLink API",
+        redis,
     });
 });
-
-app.use("/api/urls", urlRoutes);
-app.use("/api/folders", folderRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/users", userRoutes);
-app.use("/api/abuse/reports", abuseReportRoutes);
-app.use("/api/admin", adminRoutes);
-app.use("/api/notifications", notificationRoutes);
 
 // Rate limit analytics — expensive aggregate queries.
 const analyticsLimit = parseInt(
     process.env.RATE_LIMIT_ANALYTICS || (process.env.NODE_ENV === "test" ? "1000" : "120"),
     10
 );
-const analyticsLimiter = rateLimit({
+const analyticsLimiter = createRateLimiter({
+    name: "analytics",
     windowMs: 1 * 60 * 1000,
     limit: analyticsLimit,
     standardHeaders: true,
-    legacyHeaders: false,
     message: {
         error: "Too many analytics requests. Please try again shortly.",
     },
 });
-app.use("/api/analytics", analyticsLimiter, analyticsRoutes);
+
+const v1Router = createV1Router({ analyticsLimiter });
+app.use("/api/v1", v1Router);
+// Backward-compatible alias so legacy /api/* callers continue working unchanged
+app.use("/api", v1Router);
 
 // Rate limit public redirects — prevents click-bombing.
 const redirectLimit = parseInt(
     process.env.RATE_LIMIT_REDIRECT || (process.env.NODE_ENV === "test" ? "1000" : "300"),
     10
 );
-const redirectLimiter = rateLimit({
+const redirectLimiter = createRateLimiter({
+    name: "redirect",
     windowMs: 1 * 60 * 1000,
     limit: redirectLimit,
     standardHeaders: true,
-    legacyHeaders: false,
     message: {
         error: "Too many requests. Please try again shortly.",
     },

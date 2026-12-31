@@ -54,6 +54,7 @@ function getBaseUrl(req) {
 }
 
 function formatUrlItem(u, baseUrl) {
+    const deactivationReason = !u.is_active ? u.deactivation_reason || null : null;
     return {
         id: u.id,
         shortCode: u.short_code,
@@ -66,6 +67,9 @@ function formatUrlItem(u, baseUrl) {
         folderId: u.folder_id ? String(u.folder_id) : null,
         folderName: u.folder_name || null,
         totalClicks: Number(u.total_clicks || 0),
+        deactivatedByAdmin: Boolean(!u.is_active && deactivationReason),
+        deactivationReason,
+        deactivatedAt: deactivationReason ? u.deactivated_at || null : null,
     };
 }
 
@@ -169,6 +173,7 @@ async function moveUrlToFolder(req, res, next) {
 async function getUrlDetails(req, res, next) {
     try {
         const url = await urlService.getUrlByCodeForUser(req.params.code, req.user.id);
+        const deactivationReason = !url.is_active ? url.deactivation_reason || null : null;
 
         return res.status(200).json({
             success: true,
@@ -184,6 +189,9 @@ async function getUrlDetails(req, res, next) {
                 isExpired:
                     url.expires_at !== null &&
                     new Date(url.expires_at) <= new Date(),
+                deactivatedByAdmin: Boolean(!url.is_active && deactivationReason),
+                deactivationReason,
+                deactivatedAt: deactivationReason ? url.deactivated_at || null : null,
             },
         });
     } catch (error) {
