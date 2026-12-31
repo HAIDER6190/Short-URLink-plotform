@@ -6,9 +6,11 @@
 const RAW_API_URL = (
     process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
 ).replace(/\/+$/, "");
-const API_BASE = RAW_API_URL.endsWith("/api")
+const API_BASE = RAW_API_URL.endsWith("/api/v1")
     ? RAW_API_URL
-    : `${RAW_API_URL}/api`;
+    : RAW_API_URL.endsWith("/api")
+      ? `${RAW_API_URL}/v1`
+      : `${RAW_API_URL}/api/v1`;
 
 /**
  * Check if the browser supports push notifications.

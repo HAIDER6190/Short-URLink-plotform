@@ -2,12 +2,15 @@ require("dotenv").config();
 
 const app = require("./src/app");
 const pool = require("./src/config/db");
+const { closeRedis } = require("./src/config/redis");
+const { startWorker, stopWorker } = require("./src/queue/jobWorker");
 
 const PORT = Number(process.env.PORT || 5000);
 
 async function startServer() {
     try {
         await pool.query("SELECT 1");
+        startWorker();
 
         const server = app.listen(PORT, () => {
             console.log(`ShortLink API running on port ${PORT}`);
@@ -18,7 +21,8 @@ async function startServer() {
             console.log("Shutting down server...");
 
             server.close(async () => {
-                await pool.end();
+                await stopWorker();
+                await Promise.allSettled([pool.end(), closeRedis()]);
                 process.exit(0);
             });
         }
@@ -27,7 +31,8 @@ async function startServer() {
         process.on("SIGTERM", shutdown);
     } catch (error) {
         console.error("Failed to start server:", pool.formatDatabaseError(error));
-        await pool.end();
+        await stopWorker();
+        await Promise.allSettled([pool.end(), closeRedis()]);
         process.exitCode = 1;
     }
 }

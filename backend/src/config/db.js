@@ -214,11 +214,39 @@ function createPool(env = process.env) {
 
 const pool = createPool(process.env);
 
+/**
+ * Execute an async callback inside a PostgreSQL transaction (BEGIN / COMMIT / ROLLBACK).
+ * Releases the dedicated pool client in all cases.
+ *
+ * @template T
+ * @param {(client: import("pg").PoolClient) => Promise<T>} work
+ * @returns {Promise<T>}
+ */
+async function withTransaction(work) {
+    if (typeof work !== "function") {
+        throw new TypeError("withTransaction requires a callback function.");
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+        const result = await work(client);
+        await client.query("COMMIT");
+        return result;
+    } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
 // Attach helper methods non-destructively so `require("../config/db")` stays a Pool instance
 Object.defineProperties(pool, {
     buildPoolConfig: { value: buildPoolConfig, enumerable: false },
     createPool: { value: createPool, enumerable: false },
     formatDatabaseError: { value: formatDatabaseError, enumerable: false },
+    withTransaction: { value: withTransaction, enumerable: false },
 });
 
 module.exports = pool;

@@ -69,10 +69,10 @@ export async function request(endpoint, options = {}) {
 
 // ── Auth Endpoints ────────────────────────────────────────────────────────
 export const authApi = {
-  register: (payload) => request("/api/auth/register", { method: "POST", body: JSON.stringify(payload) }),
-  login: (payload) => request("/api/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  register: (payload) => request("/api/v1/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  login: (payload) => request("/api/v1/auth/login", { method: "POST", body: JSON.stringify(payload) }),
   checkVerificationStatus: (idToken) =>
-    request("/api/auth/verification-status", {
+    request("/api/v1/auth/verification-status", {
       method: "POST",
       body: JSON.stringify({ idToken }),
     }),
@@ -80,13 +80,13 @@ export const authApi = {
 
 // ── User Endpoints ────────────────────────────────────────────────────────
 export const userApi = {
-  getProfile: () => request("/api/users/me", { method: "GET" }),
-  updateProfile: (payload) => request("/api/users/me", { method: "PATCH", body: JSON.stringify(payload) }),
+  getProfile: () => request("/api/v1/users/me", { method: "GET" }),
+  updateProfile: (payload) => request("/api/v1/users/me", { method: "PATCH", body: JSON.stringify(payload) }),
 };
 
 // ── URL Endpoints ─────────────────────────────────────────────────────────
 export const urlApi = {
-  createUrl: (payload) => request("/api/urls", { method: "POST", body: JSON.stringify(payload) }),
+  createUrl: (payload) => request("/api/v1/urls", { method: "POST", body: JSON.stringify(payload) }),
   listUrls: (options = {}) => {
     const opts = options && typeof options === "object" ? options : {};
     const params = new URLSearchParams();
@@ -109,42 +109,42 @@ export const urlApi = {
       params.set("limit", String(opts.limit));
     }
     const qs = params.toString();
-    return request(qs ? `/api/urls?${qs}` : "/api/urls", { method: "GET" });
+    return request(qs ? `/api/v1/urls?${qs}` : "/api/v1/urls", { method: "GET" });
   },
-  getUrlDetails: (code) => request(`/api/urls/${encodeURIComponent(code)}`, { method: "GET" }),
+  getUrlDetails: (code) => request(`/api/v1/urls/${encodeURIComponent(code)}`, { method: "GET" }),
   moveToFolder: (code, folderId) =>
-    request(`/api/urls/${encodeURIComponent(code)}/folder`, {
+    request(`/api/v1/urls/${encodeURIComponent(code)}/folder`, {
       method: "PATCH",
       body: JSON.stringify({ folderId: folderId ?? null }),
     }),
-  deactivateUrl: (code) => request(`/api/urls/${encodeURIComponent(code)}`, { method: "DELETE" }),
-  getUrlStats: (code) => request(`/api/urls/${encodeURIComponent(code)}/stats`, { method: "GET" }),
+  deactivateUrl: (code) => request(`/api/v1/urls/${encodeURIComponent(code)}`, { method: "DELETE" }),
+  getUrlStats: (code) => request(`/api/v1/urls/${encodeURIComponent(code)}/stats`, { method: "GET" }),
   getQrCodeBlob: (code, format = "png", size = 300) =>
-    request(`/api/urls/${encodeURIComponent(code)}/qr?format=${format}&size=${size}`, { method: "GET" }),
+    request(`/api/v1/urls/${encodeURIComponent(code)}/qr?format=${format}&size=${size}`, { method: "GET" }),
   recordQrDownload: (code, format = "png") =>
-    request(`/api/urls/${encodeURIComponent(code)}/qr/download`, {
+    request(`/api/v1/urls/${encodeURIComponent(code)}/qr/download`, {
       method: "POST",
       body: JSON.stringify({ format }),
     }),
   checkAlias: (alias) =>
-    request(`/api/urls/check-alias?alias=${encodeURIComponent(alias)}`, { method: "GET" }),
+    request(`/api/v1/urls/check-alias?alias=${encodeURIComponent(alias)}`, { method: "GET" }),
 };
 
 // ── Folder Endpoints ──────────────────────────────────────────────────────
 export const folderApi = {
-  list: () => request("/api/folders", { method: "GET" }),
+  list: () => request("/api/v1/folders", { method: "GET" }),
   create: (name) =>
-    request("/api/folders", {
+    request("/api/v1/folders", {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
   rename: (id, name) =>
-    request(`/api/folders/${encodeURIComponent(id)}`, {
+    request(`/api/v1/folders/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
   remove: (id) =>
-    request(`/api/folders/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    request(`/api/v1/folders/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 
 // ── Analytics Endpoints ───────────────────────────────────────────────────
@@ -172,40 +172,40 @@ export const analyticsApi = {
       params.set("tz", options.tz.trim());
     }
     const qs = params.toString();
-    return request(qs ? `/api/analytics/overview?${qs}` : "/api/analytics/overview", {
+    return request(qs ? `/api/v1/analytics/overview?${qs}` : "/api/v1/analytics/overview", {
       method: "GET",
     });
   },
   getDailyClicks: (period = "30d") =>
-    request(`/api/analytics/clicks?period=${encodeURIComponent(period)}`, { method: "GET" }),
+    request(`/api/v1/analytics/clicks?period=${encodeURIComponent(period)}`, { method: "GET" }),
   getTrends: (filters = {}) =>
-    request(`/api/analytics/trends?${buildAnalyticsQuery(filters)}`, { method: "GET" }),
+    request(`/api/v1/analytics/trends?${buildAnalyticsQuery(filters)}`, { method: "GET" }),
   getPeakActivity: (filters = {}) =>
-    request(`/api/analytics/peak-activity?${buildAnalyticsQuery(filters)}`, { method: "GET" }),
+    request(`/api/v1/analytics/peak-activity?${buildAnalyticsQuery(filters)}`, { method: "GET" }),
   getTopLinks: (limit = 5, status = "all") =>
     request(
-      `/api/analytics/top-links?limit=${limit}${
+      `/api/v1/analytics/top-links?limit=${limit}${
         status && status !== "all" ? `&status=${encodeURIComponent(status)}` : ""
       }`,
       { method: "GET" }
     ),
   getTrafficSources: (period = "30d", filters = {}) =>
     request(
-      `/api/analytics/sources?${buildAnalyticsQuery({ period, ...filters })}`,
+      `/api/v1/analytics/sources?${buildAnalyticsQuery({ period, ...filters })}`,
       { method: "GET" }
     ),
   getDeviceAnalytics: (period = "30d", filters = {}) =>
     request(
-      `/api/analytics/devices?${buildAnalyticsQuery({ period, ...filters })}`,
+      `/api/v1/analytics/devices?${buildAnalyticsQuery({ period, ...filters })}`,
       { method: "GET" }
     ),
   getCountryAnalytics: (period = "30d", filters = {}) =>
     request(
-      `/api/analytics/countries?${buildAnalyticsQuery({ period, ...filters })}`,
+      `/api/v1/analytics/countries?${buildAnalyticsQuery({ period, ...filters })}`,
       { method: "GET" }
     ),
   getLinkAnalytics: (shortCode, period = "30d") =>
-    request(`/api/analytics/links/${encodeURIComponent(shortCode)}?period=${encodeURIComponent(period)}`, {
+    request(`/api/v1/analytics/links/${encodeURIComponent(shortCode)}?period=${encodeURIComponent(period)}`, {
       method: "GET",
     }),
 };
@@ -213,81 +213,84 @@ export const analyticsApi = {
 // ── Admin Endpoints ───────────────────────────────────────────────────────
 export const adminApi = {
   getPlatformAnalytics: (period = "30d") =>
-    request(`/api/admin/analytics?period=${encodeURIComponent(period)}`, { method: "GET" }),
-  listUsers: () => request("/api/admin/users", { method: "GET" }),
+    request(`/api/v1/admin/analytics?period=${encodeURIComponent(period)}`, { method: "GET" }),
+  listUsers: () => request("/api/v1/admin/users", { method: "GET" }),
   getUserDetail: (id, period = "30d") =>
     request(
-      `/api/admin/users/${encodeURIComponent(id)}${
+      `/api/v1/admin/users/${encodeURIComponent(id)}${
         period ? `?period=${encodeURIComponent(period)}` : ""
       }`,
       { method: "GET" }
     ),
   deactivateUser: (id) =>
-    request(`/api/admin/users/${encodeURIComponent(id)}/deactivate`, { method: "PATCH" }),
+    request(`/api/v1/admin/users/${encodeURIComponent(id)}/deactivate`, { method: "PATCH" }),
   banUser: (id, payload) =>
-    request(`/api/admin/users/${encodeURIComponent(id)}/ban`, {
+    request(`/api/v1/admin/users/${encodeURIComponent(id)}/ban`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
   unbanUser: (id) =>
-    request(`/api/admin/users/${encodeURIComponent(id)}/unban`, { method: "PATCH" }),
-  listUrls: () => request("/api/admin/urls", { method: "GET" }),
-  deactivateUrl: (id) =>
-    request(`/api/admin/urls/${encodeURIComponent(id)}/deactivate`, { method: "PATCH" }),
+    request(`/api/v1/admin/users/${encodeURIComponent(id)}/unban`, { method: "PATCH" }),
+  listUrls: () => request("/api/v1/admin/urls", { method: "GET" }),
+  deactivateUrl: (id, payload = {}) =>
+    request(`/api/v1/admin/urls/${encodeURIComponent(id)}/deactivate`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   listReports: (status) =>
     request(
-      `/api/admin/reports${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+      `/api/v1/admin/reports${status ? `?status=${encodeURIComponent(status)}` : ""}`,
       { method: "GET" }
     ),
   reviewReport: (id, payload) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}`, {
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
   // ── Moderation ────────────────────────────────────────────────────────
   getReportDetail: (id) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}/detail`, { method: "GET" }),
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}/detail`, { method: "GET" }),
   sendWarning: (id, payload) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}/warn`, {
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}/warn`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   deactivateAndNotifyReport: (id, payload) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}/deactivate`, {
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}/deactivate`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   banAccountFromReport: (id, payload) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}/ban`, {
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}/ban`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   getReportHistory: (id) =>
-    request(`/api/admin/reports/${encodeURIComponent(id)}/history`, { method: "GET" }),
+    request(`/api/v1/admin/reports/${encodeURIComponent(id)}/history`, { method: "GET" }),
   resolveAction: (actionId, payload) =>
-    request(`/api/admin/moderation/${encodeURIComponent(actionId)}/resolve`, {
+    request(`/api/v1/admin/moderation/${encodeURIComponent(actionId)}/resolve`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
 
   // ── Customer Activity ─────────────────────────────────────────────────
   getActivityOverview: (period) =>
-    request(`/api/admin/activity/overview${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
+    request(`/api/v1/admin/activity/overview${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
   getActivityTrend: (period) =>
-    request(`/api/admin/activity/trend${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
+    request(`/api/v1/admin/activity/trend${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
   getActivityBreakdown: (period) =>
-    request(`/api/admin/activity/breakdown${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
+    request(`/api/v1/admin/activity/breakdown${period ? `?period=${encodeURIComponent(period)}` : ""}`, { method: "GET" }),
   getRecentActivity: (limit = 10) =>
-    request(`/api/admin/activity/recent?limit=${limit}`, { method: "GET" }),
+    request(`/api/v1/admin/activity/recent?limit=${limit}`, { method: "GET" }),
   getActivityExplorer: ({ page = 1, limit = 20, category, search, period } = {}) => {
     const params = new URLSearchParams({ page, limit });
     if (category) params.set("category", category);
     if (search) params.set("search", search);
     if (period) params.set("period", period);
-    return request(`/api/admin/activity/explorer?${params.toString()}`, { method: "GET" });
+    return request(`/api/v1/admin/activity/explorer?${params.toString()}`, { method: "GET" });
   },
   getUserActivity: (userId, { page = 1, limit = 20 } = {}) =>
-    request(`/api/admin/users/${encodeURIComponent(userId)}/activity?page=${page}&limit=${limit}`, { method: "GET" }),
+    request(`/api/v1/admin/users/${encodeURIComponent(userId)}/activity?page=${page}&limit=${limit}`, { method: "GET" }),
 };
 
 // ── Notification Endpoints ────────────────────────────────────────────────
@@ -297,18 +300,18 @@ export const notificationApi = {
     const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
     if (opts.offset) params.set("offset", String(opts.offset));
     if (opts.unreadOnly) params.set("unreadOnly", "true");
-    return request(`/api/notifications?${params.toString()}`, { method: "GET" });
+    return request(`/api/v1/notifications?${params.toString()}`, { method: "GET" });
   },
   getById: (id) =>
-    request(`/api/notifications/${encodeURIComponent(id)}`, { method: "GET" }),
+    request(`/api/v1/notifications/${encodeURIComponent(id)}`, { method: "GET" }),
   getUnreadCount: () =>
-    request("/api/notifications/unread-count", { method: "GET" }),
+    request("/api/v1/notifications/unread-count", { method: "GET" }),
   markAsRead: (id) =>
-    request(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" }),
+    request(`/api/v1/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" }),
   markAllAsRead: () =>
-    request("/api/notifications/read-all", { method: "PATCH" }),
+    request("/api/v1/notifications/read-all", { method: "PATCH" }),
   getWarnings: () =>
-    request("/api/notifications/warnings", { method: "GET" }),
+    request("/api/v1/notifications/warnings", { method: "GET" }),
 };
 
 // ── Public Endpoints ──────────────────────────────────────────────────────
@@ -316,6 +319,6 @@ export const publicApi = {
   getHealth: () => request("/health", { method: "GET" }),
   getLinkPreview: (code) => request(`/${encodeURIComponent(code)}+`, { method: "GET" }),
   submitAbuseReport: (payload) =>
-    request("/api/abuse/reports", { method: "POST", body: JSON.stringify(payload) }),
+    request("/api/v1/abuse/reports", { method: "POST", body: JSON.stringify(payload) }),
 };
 
