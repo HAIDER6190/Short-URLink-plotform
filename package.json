@@ -10,6 +10,9 @@
     "test:backend": "npm --prefix backend test",
     "dev:frontend": "npm --prefix frontend run dev",
     "build:frontend": "npm --prefix frontend run build",
-    "start:frontend": "npm --prefix frontend start"
+    "start:frontend": "npm --prefix frontend start",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
   }
 }

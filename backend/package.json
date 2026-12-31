@@ -10,7 +10,7 @@
     "start": "node server.js",
     "dev": "npx nodemon server.js",
     "migrate": "node scripts/migrate.js",
-    "test": "node tests/dbConfig.test.js && node tests/deviceAnalytics.test.js && node tests/countryAnalytics.test.js && node tests/linkAnalytics.test.js && node tests/abuseReport.test.js && node tests/qrCode.test.js && node tests/emailVerification.test.js && node tests/folders.test.js && node tests/trendsPeakAnalytics.test.js && node tests/dashboardOverview.test.js"
+    "test": "node tests/dbConfig.test.js && node tests/redisCache.test.js && node tests/reliabilityPhase2.test.js && node tests/retryDlqPhase3.test.js && node tests/apiVersioningV1.test.js && node tests/adminDeactivationNotification.test.js && node tests/deviceAnalytics.test.js && node tests/countryAnalytics.test.js && node tests/linkAnalytics.test.js && node tests/abuseReport.test.js && node tests/qrCode.test.js && node tests/emailVerification.test.js && node tests/folders.test.js && node tests/trendsPeakAnalytics.test.js && node tests/dashboardOverview.test.js"
   },
   "keywords": [],
   "author": "",
@@ -24,9 +24,11 @@
     "firebase-admin": "^14.5.1",
     "geoip-country": "^5.0.202612260319",
     "helmet": "^8.3.0",
+    "ioredis": "^6.2.0",
     "nodemailer": "^10.6.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
+    "rate-limit-redis": "^6.0.2",
     "web-push": "^4.0.0"
   },
   "devDependencies": {
