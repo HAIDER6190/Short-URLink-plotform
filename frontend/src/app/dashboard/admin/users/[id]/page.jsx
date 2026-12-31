@@ -803,7 +803,9 @@ export default function AdminUserDetailPage() {
                         )}
                       </p>
                       {isAdminAction && (
-                        <p className="text-[10px] text-amber-500 dark:text-amber-400 font-medium">Admin action</p>
+                        <p className="text-[10px] text-amber-500 dark:text-amber-400 font-medium truncate">
+                          Admin action{row.metadata?.reason ? ` — ${row.metadata.reason}` : ""}
+                        </p>
                       )}
                     </div>
                     <span

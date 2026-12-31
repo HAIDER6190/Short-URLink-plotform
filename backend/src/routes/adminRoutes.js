@@ -45,5 +45,9 @@ router.get("/activity/recent", activityController.getRecent);
 router.get("/activity/explorer", activityController.getExplorer);
 router.get("/users/:id/activity", activityController.getUserActivity);
 
+// ── Background Job Dead-Letter Queue (DLQ) ────────────────────────────
+router.get("/jobs/dlq", adminController.listDeadLetterJobs);
+router.post("/jobs/dlq/:id/replay", adminController.replayDeadLetterJob);
+
 module.exports = router;
 

@@ -4,7 +4,7 @@ const UserNotification = {
     /**
      * Create a new in-app notification for a user.
      */
-    async create({ userId, moderationActionId, title, message, type }) {
+    async create({ userId, moderationActionId, title, message, type, db = pool }) {
         const query = `
             INSERT INTO user_notifications (
                 user_id, moderation_action_id, title, message, type
@@ -21,7 +21,7 @@ const UserNotification = {
             type || "info",
         ];
 
-        const { rows } = await pool.query(query, values);
+        const { rows } = await db.query(query, values);
         return rows[0];
     },
 

@@ -147,9 +147,15 @@ async function getRecentActivity({ limit = 10 } = {}) {
       al.metadata,
       al.created_at,
       u.full_name   AS actor_name,
-      u.email       AS actor_email
+      u.email       AS actor_email,
+      tu.full_name  AS target_user_name,
+      tu.email      AS target_user_email
     FROM activity_logs al
     LEFT JOIN users u ON u.id = al.actor_user_id
+    LEFT JOIN users tu ON tu.id = CASE
+      WHEN (al.metadata->>'targetUserId') ~ '^[0-9]+$' THEN (al.metadata->>'targetUserId')::bigint
+      ELSE NULL
+    END
     ORDER BY al.created_at DESC
     LIMIT $1
   `, [safeLimit]);
@@ -165,7 +171,7 @@ async function getRecentActivity({ limit = 10 } = {}) {
  * @param {number} opts.page     - 1-based page number
  * @param {number} opts.limit    - rows per page (max 100)
  * @param {string} opts.category - filter by action name (optional)
- * @param {string} opts.search   - search by actor name or email (optional)
+ * @param {string} opts.search   - search by actor/target name or email (optional)
  * @param {string} opts.period   - '7d' | '30d' | '90d' | null
  */
 async function getActivityExplorer({ page = 1, limit = 20, category, search, period } = {}) {
@@ -187,16 +193,26 @@ async function getActivityExplorer({ page = 1, limit = 20, category, search, per
 
   if (search) {
     params.push(`%${search}%`);
-    conditions.push(`(u.full_name ILIKE $${params.length} OR u.email ILIKE $${params.length})`);
+    conditions.push(
+      `(u.full_name ILIKE $${params.length} OR u.email ILIKE $${params.length} OR tu.full_name ILIKE $${params.length} OR tu.email ILIKE $${params.length} OR al.entity_ref ILIKE $${params.length})`
+    );
   }
 
   const whereStr = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const targetJoin = `
+    LEFT JOIN users tu ON tu.id = CASE
+      WHEN (al.metadata->>'targetUserId') ~ '^[0-9]+$' THEN (al.metadata->>'targetUserId')::bigint
+      ELSE NULL
+    END
+  `;
 
   // Count total matching rows
   const countRes = await pool.query(`
     SELECT COUNT(*) AS total
     FROM activity_logs al
     LEFT JOIN users u ON u.id = al.actor_user_id
+    ${targetJoin}
     ${whereStr}
   `, params);
 
@@ -219,9 +235,12 @@ async function getActivityExplorer({ page = 1, limit = 20, category, search, per
       al.metadata,
       al.created_at,
       u.full_name   AS actor_name,
-      u.email       AS actor_email
+      u.email       AS actor_email,
+      tu.full_name  AS target_user_name,
+      tu.email      AS target_user_email
     FROM activity_logs al
     LEFT JOIN users u ON u.id = al.actor_user_id
+    ${targetJoin}
     ${whereStr}
     ORDER BY al.created_at DESC
     LIMIT ${limitPlaceholder}
@@ -240,15 +259,18 @@ async function getActivityExplorer({ page = 1, limit = 20, category, search, per
 // ── User Activity ─────────────────────────────────────────────────────────
 
 /**
- * Activity log for a specific user, paginated.
+ * Activity log for a specific user (including admin actions targeting them), paginated.
  */
 async function getUserActivity({ userId, page = 1, limit = 20 } = {}) {
   const safeLimit = Math.min(Math.max(parseInt(limit) || 20, 1), 100);
   const offset = (Math.max(parseInt(page) || 1, 1) - 1) * safeLimit;
+  const userIdStr = String(userId);
+
+  const scopeWhere = `WHERE actor_user_id = $1 OR (actor_type = 'admin' AND metadata->>'targetUserId' = $2)`;
 
   const countRes = await pool.query(
-    `SELECT COUNT(*) AS total FROM activity_logs WHERE actor_user_id = $1`,
-    [userId]
+    `SELECT COUNT(*) AS total FROM activity_logs ${scopeWhere}`,
+    [userId, userIdStr]
   );
   const total = parseInt(countRes.rows[0].total) || 0;
 
@@ -264,11 +286,11 @@ async function getUserActivity({ userId, page = 1, limit = 20 } = {}) {
       metadata,
       created_at
     FROM activity_logs
-    WHERE actor_user_id = $1
+    ${scopeWhere}
     ORDER BY created_at DESC
-    LIMIT $2
-    OFFSET $3
-  `, [userId, safeLimit, offset]);
+    LIMIT $3
+    OFFSET $4
+  `, [userId, userIdStr, safeLimit, offset]);
 
   return {
     rows,

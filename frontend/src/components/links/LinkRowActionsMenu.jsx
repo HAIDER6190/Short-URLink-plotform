@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   FolderInput,
+  Info,
   MoreVertical,
   QrCode,
   ShieldAlert,
@@ -22,6 +23,7 @@ export function LinkRowActionsMenu({
   onMoveToFolder,
   onDeactivate,
   onViewWarning,
+  onViewDeactivationReason,
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -170,6 +172,20 @@ export function LinkRowActionsMenu({
             >
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
               <span>View Warning</span>
+            </button>
+          )}
+
+          {link.deactivatedByAdmin && link.deactivationReason && onViewDeactivationReason && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onViewDeactivationReason(link);
+              }}
+              className="w-full px-3.5 py-2 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 transition-colors"
+            >
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>View Deactivation Reason</span>
             </button>
           )}
 

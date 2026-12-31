@@ -103,9 +103,11 @@ function NotificationsContent() {
     }
   }, []);
 
-  const loadNotifications = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadNotifications = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await notificationApi.getAll({ limit: 100 });
       let list = Array.isArray(res?.data) ? res.data : [];
@@ -142,6 +144,23 @@ function NotificationsContent() {
 
   useEffect(() => {
     loadNotifications();
+
+    const handleRefresh = () => {
+      loadNotifications({ silent: true });
+    };
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        loadNotifications({ silent: true });
+      }
+    };
+
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [loadNotifications]);
 
   // Keep selectedId in sync if ?id= changes while already on page
